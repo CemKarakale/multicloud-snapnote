@@ -17,10 +17,13 @@ terraform {
     storage_account_name = "stsnapnotetf83865"
     container_name       = "tfstate"
     key                  = "azure.terraform.tfstate"
+    use_oidc             = true
   }
 }
 
 provider "azurerm" {
+  use_oidc = true
+
   features {
     key_vault {
       purge_soft_delete_on_destroy    = true
