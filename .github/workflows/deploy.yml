@@ -1,0 +1,135 @@
+name: Deploy Multi-Cloud Application
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  packages: write
+
+env:
+  AWS_REGION: eu-north-1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend API container image
+        run: |
+          IMAGE_TAG="ghcr.io/${GITHUB_REPOSITORY,,}/snapnote-api:${GITHUB_SHA}"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> $GITHUB_ENV
+          docker build -t "$IMAGE_TAG" ./backend
+          docker push "$IMAGE_TAG"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Authenticate to AWS via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Authenticate to Azure via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Provision AWS infrastructure (S3, Secrets Manager, Lambda)
+        working-directory: infra/aws
+        run: |
+          terraform init
+          terraform apply -auto-approve
+          echo "S3_BUCKET=$(terraform output -raw s3_bucket_name)" >> $GITHUB_ENV
+          echo "LAMBDA_NAME=$(terraform output -raw lambda_function_name)" >> $GITHUB_ENV
+          PRESIGNER_KEY_ID=$(terraform output -raw presigner_access_key_id)
+          PRESIGNER_SECRET_KEY=$(terraform output -raw presigner_secret_access_key)
+          echo "::add-mask::$PRESIGNER_KEY_ID"
+          echo "::add-mask::$PRESIGNER_SECRET_KEY"
+          echo "PRESIGNER_KEY_ID=$PRESIGNER_KEY_ID" >> $GITHUB_ENV
+          echo "PRESIGNER_SECRET_KEY=$PRESIGNER_SECRET_KEY" >> $GITHUB_ENV
+
+      - name: Package and deploy AWS Lambda function code
+        run: |
+          zip -j lambda_code.zip lambda/handler.py
+          aws lambda update-function-code \
+            --function-name "$LAMBDA_NAME" \
+            --zip-file fileb://lambda_code.zip
+
+      - name: Provision Azure infrastructure (Cosmos DB, Key Vault, Container Apps, Static Web Apps)
+        working-directory: infra/azure
+        run: |
+          terraform init
+          terraform apply -auto-approve \
+            -var="api_image=$IMAGE_TAG" \
+            -var="entra_client_id=${{ secrets.ENTRA_CLIENT_ID }}" \
+            -var="entra_tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -var="aws_s3_bucket=$S3_BUCKET" \
+            -var="aws_access_key_id=$PRESIGNER_KEY_ID" \
+            -var="aws_secret_access_key=$PRESIGNER_SECRET_KEY"
+          echo "API_URL=$(terraform output -raw api_url)" >> $GITHUB_ENV
+          echo "WEB_URL=$(terraform output -raw web_url)" >> $GITHUB_ENV
+          WEBHOOK_SECRET=$(terraform output -raw webhook_secret)
+          SWA_TOKEN=$(terraform output -raw swa_deployment_token)
+          echo "::add-mask::$WEBHOOK_SECRET"
+          echo "::add-mask::$SWA_TOKEN"
+          echo "WEBHOOK_SECRET=$WEBHOOK_SECRET" >> $GITHUB_ENV
+          echo "SWA_TOKEN=$SWA_TOKEN" >> $GITHUB_ENV
+
+      - name: Sync Azure API callback URL and webhook secret to AWS Secrets Manager
+        working-directory: infra/aws
+        run: |
+          terraform apply -auto-approve \
+            -var="azure_api_url=$API_URL" \
+            -var="webhook_secret=$WEBHOOK_SECRET"
+
+      - name: Inject live config into frontend and deploy to Azure Static Web Apps
+        run: |
+          python3 -c '
+          import os
+          with open("frontend/index.html", "r", encoding="utf-8") as f:
+              html = f.read()
+          html = html.replace("__GA4_MEASUREMENT_ID__", os.environ["GA4_ID"])
+          html = html.replace("__ENTRA_CLIENT_ID__", os.environ["ENTRA_ID"])
+          html = html.replace("__API_URL__", os.environ["API_URL"])
+          with open("frontend/index.html", "w", encoding="utf-8") as f:
+              f.write(html)
+          '
+        env:
+          GA4_ID: ${{ secrets.GA4_MEASUREMENT_ID }}
+          ENTRA_ID: ${{ secrets.ENTRA_CLIENT_ID }}
+
+      - name: Upload frontend to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ env.SWA_TOKEN }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: frontend
+          skip_app_build: true
+
+      - name: Print deployed endpoints
+        run: |
+          echo "=========================================="
+          echo "Live Web Frontend : $WEB_URL"
+          echo "Live Backend API  : $API_URL/health"
+          echo "Private S3 Bucket : $S3_BUCKET"
+          echo "=========================================="

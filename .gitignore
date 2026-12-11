@@ -1,0 +1,9 @@
+**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+__pycache__/
+*.pyc
+.env
+lambda_code.zip
