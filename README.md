@@ -3,7 +3,7 @@
 SnapNote is a small photo and note board that runs on two clouds. You sign in with a Microsoft account, write a note, and attach a photo. The note goes into a database on Azure, the photo goes into a private bucket on AWS, and a function on AWS tells the Azure API when the upload has landed.
 
 I picked it because it is small enough to finish alone but still needs the two clouds to talk to each other in both directions, which was the point of the assignment.
-
+ 
 - Live app: https://polite-island-051e1180f.5.azurestaticapps.net/
 - Demo video (about 9 min): _add link here_
 - Author: Cem Karakale (solo project)
