@@ -5,7 +5,7 @@ SnapNote is a small photo and note board that runs on two clouds. You sign in wi
 I picked it because it is small enough to finish alone but still needs the two clouds to talk to each other in both directions, which was the point of the assignment.
 
 - Live app: https://polite-island-051e1180f.5.azurestaticapps.net/
-- Demo video (about 8 min): VIDEO_LINK_HERE
+- Demo video: https://youtu.be/TnZcFU4TwRM
 - Author: Cem Karakale (solo project)
 
 The live URLs may be down after submission. I run `terraform destroy` once the video and cost screenshots are final, to stop spending money.
@@ -75,7 +75,7 @@ Some things have to exist before Terraform can run, so I made them manually:
 You need an Azure subscription, an AWS account, a GA4 property, and a fork of this repo.
 
 1. Create the manual items above.
-2. Add their IDs to the repo under Settings → Secrets and variables → Actions (identifiers such as tenant ID, client ID and role ARN, not passwords). Names used: LIST_YOUR_SECRET_NAMES_HERE
+2. Add their IDs to the repo under Settings → Secrets and variables → Actions (identifiers such as tenant ID, client ID and role ARN, not passwords). Names used: `AWS_ROLE_ARN`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_TENANT_ID`, `ENTRA_CLIENT_ID`, `GA4_MEASUREMENT_ID`
 3. Open a pull request. `pr-plan.yml` runs a Python syntax check, `terraform fmt -check`, `terraform validate`, and `terraform plan` on both stacks.
 4. Merge to `main`. `deploy.yml` builds the API image and pushes it to GitHub Container Registry, applies both Terraform stacks, syncs the cross-cloud secrets, and deploys the frontend.
 
